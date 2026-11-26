@@ -1,204 +1,103 @@
-export { a as NETWORKS, N as NetworkConfig, r as resolveNetwork } from './config-DHxnZEt6.js';
-export { A as ABILoadError, B as BNBAgentError, C as ConfigurationError, a as ContractError, E as ERC8004PartialRegistrationError, b as JobError, J as JobPaymentTokenMismatchError, N as NegotiationError, c as NetworkError, R as RelayFallbackFailedError, d as RelayObservationStatus, e as RelayRejectedError, f as RelaySubmissionUnverifiedError, g as RpcRangeLimitError, S as StorageError, T as TransactionPendingError } from './errors-BoU9VE6z.js';
-export { A as AltanaWalletProvider, E as EVMWalletProvider, R as RelayVerifierOpts, S as SecondaryConfirmation, T as TWAKProvider, a as TurnkeyWalletProvider, b as TxPresenceProbe, c as TxProbeResult, d as confirmTxUnseen, r as resolveFallbackRpcUrls } from './provider-PNihMfWQ.js';
-export { A as AgentEndpoint, E as ERC8004Agent } from './agent-BkPQuiXK.js';
-export { P as Paymaster, W as WalletProvider } from './walletProvider-BJAaplWe.js';
-export { S as SigningPolicy } from './policy-6YSKAnyd.js';
-export { E as ERC8183Client, x as JobStatus, a3 as TokenMetadata, a4 as TokenReference, a5 as Verdict } from './negotiation-BSp4SRD3.js';
-export { P as PolicyViolation } from './errors-BelvynRI.js';
-export { X as X402Signer } from './signer-B1kRMICu.js';
-import 'viem';
-import './budget-B7A2zBXJ.js';
-import './assets-CnGv4FU7.js';
+import { B402Transport, B402ReplayStore } from '@bnb-chain/b402/server';
+import { TomlTable } from '../config.js';
+import { S as SellerCapabilitySnapshot } from '../capabilities-Z0oNaR0S.js';
+import { S as SellerCapabilityController } from '../capabilityAdapters-9S3v6-K7.js';
+import { B as B402SellerPolicy, X as X402RunWork, a as X402SellerState, b as X402HttpRequest, c as X402HttpResponse } from '../envelope-BBm23qHo.js';
+export { d as B402SellerPolicyFields, e as createEnvelopeMiddleware } from '../envelope-BBm23qHo.js';
+import '@bnbagent/sdk/networks';
+import '@bnb-chain/b402';
 
+declare const B402_PAYMENT_PROTOCOLS: readonly ["x402", "mpp"];
+type B402PaymentProtocol = (typeof B402_PAYMENT_PROTOCOLS)[number];
+declare const B402_SELL_PATHS: Readonly<Record<B402PaymentProtocol, string>>;
 /**
- * Opt-in `.env` loading for applications built on the SDK.
+ * Resolve the one public HTTP payment protocol used by the B402 seller.
  *
- * The SDK never calls {@link loadEnv} at import time (library discipline —
- * a library must not mutate the process environment as a side effect of
- * being imported). Applications and examples opt in explicitly, typically
- * as the first line of their entrypoint.
+ * `[stack].protocols` is authoritative for new projects. Older projects did
+ * not have a payment-protocol choice, so `[payments.x402_seller]` keeps its
+ * historical x402 meaning. A canonical `[payments.b402_seller]` without an
+ * explicit face also defaults to x402 for a non-breaking migration.
  */
-/**
- * Load `.env.local` then `.env` from `root`, never overriding.
- *
- * Both files are loaded with `dotenv.config({ path, override: false })`, in
- * that exact order. The ordering is the whole trick: with `override: false`
- * the *first* loader to set a key wins, so loading the local file first
- * yields the precedence
- *
- *     real environment  >  .env.local  >  .env
- *
- * (Next.js semantics). The naive alternative — `.env` first with override
- * on the local file — would let a stale dev `.env.local` left in an image
- * stomp a deployment-injected secret such as `TWAK_WALLET_PASSWORD`: an
- * incident path, not a style choice.
- *
- * `root` defaults to `process.cwd()`; there is deliberately no upward
- * directory search (the SDK has no project-root marker — callers anchor
- * the lookup explicitly).
- *
- * @returns The list of files actually loaded (existing files, in load
- * order).
- */
-declare function loadEnv(root?: string): string[];
+declare function resolveB402PaymentProtocol(cfg: TomlTable | null | undefined): B402PaymentProtocol;
+declare function b402SellPath(cfg: TomlTable | null | undefined): string;
 
-/**
- * Pin the gas-price floor (wei) for *all* chains.
- *
- * Precedence: `setMinGasPriceWei()` > `BNBAGENT_MIN_GAS_PRICE_WEI` env var
- * (global, all chains) > per-chain default.
- *
- * @throws {Error} `"min gas price must be positive"` if `wei <= 0`.
- */
-declare function setMinGasPriceWei(wei: bigint): void;
-/**
- * Resolve the gas-price floor (wei) for `chainId`.
- *
- * Precedence: the {@link setMinGasPriceWei} override, then the
- * `BNBAGENT_MIN_GAS_PRICE_WEI` env var, then the per-chain default
- * ({@link MIN_GAS_PRICE_WEI} for unknown chains).
- */
-declare function minGasPriceWei(chainId: number): bigint;
-/**
- * Set the default transaction-receipt timeout (seconds) for every write path.
- *
- * Takes precedence over the `BNBAGENT_RECEIPT_TIMEOUT` env var and applies to
- * operations executed after the call — including a cached intent executor,
- * which resolves the default lazily at execute time.
- *
- * @throws {Error} `"receipt timeout must be positive"` if `seconds <= 0`.
- */
-declare function setDefaultReceiptTimeout(seconds: number): void;
-/**
- * Resolve the default receipt timeout (seconds).
- *
- * Precedence: the {@link setDefaultReceiptTimeout} override, then the
- * `BNBAGENT_RECEIPT_TIMEOUT` env var, then {@link DEFAULT_RECEIPT_TIMEOUT}.
- */
-declare function getDefaultReceiptTimeout(): number;
-/**
- * Set the default relay-unseen abort timeout (seconds) for sponsored write
- * paths. `0` disables the early abort entirely — the wait then runs to the
- * full receipt timeout regardless of transaction visibility.
- *
- * Takes precedence over the `BNBAGENT_RELAY_UNSEEN_TIMEOUT` env var and is
- * resolved lazily at execute time, like the receipt timeout.
- *
- * @throws {Error} `"relay unseen timeout must be >= 0"` if `seconds < 0`.
- */
-declare function setRelayUnseenTimeout(seconds: number): void;
-/**
- * Resolve the default relay-unseen abort timeout (seconds).
- *
- * Precedence: the {@link setRelayUnseenTimeout} override, then the
- * `BNBAGENT_RELAY_UNSEEN_TIMEOUT` env var, then
- * {@link DEFAULT_RELAY_UNSEEN_TIMEOUT}. A value of `0` disables the early
- * abort.
- */
-declare function getRelayUnseenTimeout(): number;
-
-/**
- * Per-account nonce tracker with local caching and auto-recovery.
- *
- * Production-grade nonce management for sequential blockchain transactions:
- *   - Seeds from "pending" on first use (captures in-mempool txs)
- *   - Local increment avoids RPC on every send
- *   - Re-syncs on nonce-too-low errors, never on ambiguous acceptance
- *   - Safe under concurrent `getNonce()` calls via a promise-chain mutex
- *   - Singleton per (rpcUrl, account) — shared across client instances
- *
- * Port of `python/bnbagent/core/nonce_manager.py`; see that module and its
- * tests (`python/tests/test_nonce_manager.py`) for the authoritative
- * semantics this file mirrors.
- */
-/**
- * Structural shape this module needs from a viem-like client. Kept minimal
- * (rather than requiring a full `PublicClient`) so the manager stays
- * decoupled from viem's client machinery and tests can pass a plain mock
- * object.
- */
-interface NonceManagerClient {
-    transport?: {
-        url?: string;
-    };
-    uid?: string;
-    getTransactionCount(args: {
-        address: `0x${string}`;
-        blockTag: "pending";
-    }): Promise<number>;
+declare const MPP_SELL_PATH = "/mpp";
+interface MppSellerCreateOptions {
+    readonly cfg?: TomlTable;
+    readonly networkName?: string;
+    readonly walletAddress: `0x${string}`;
+    readonly resourceUrl: string;
+    readonly runWork: X402RunWork;
+    readonly env?: NodeJS.ProcessEnv;
+    readonly replayStore?: B402ReplayStore;
 }
+interface MppChallengeRuntime {
+    readonly transport: B402Transport;
+    readonly replayStore: B402ReplayStore;
+    readonly secretKey: string;
+    readonly realm: string;
+    readonly payTo: `0x${string}`;
+    readonly projectRoot: string;
+    readonly networkName: string;
+    readonly chainId: number;
+}
+/** MPP HTTP adapter for the shared B402 seller policy/provider. */
+declare class MppSeller {
+    #private;
+    constructor(options: {
+        policy: B402SellerPolicy;
+        capabilities: SellerCapabilityController;
+        runtime: MppChallengeRuntime | null;
+        resourceUrl: string;
+        runWork: X402RunWork;
+    });
+    get state(): X402SellerState;
+    capabilitySnapshot(): SellerCapabilitySnapshot | null;
+    capabilityStatus(): X402SellerState;
+    refreshCapabilities(): Promise<SellerCapabilitySnapshot>;
+    stop(): void;
+    static create(options: MppSellerCreateOptions): Promise<MppSeller>;
+    handle(request: X402HttpRequest): Promise<X402HttpResponse>;
+}
+
+declare function _setB402ReplayStore(store: B402ReplayStore | null): void;
+declare function _resetB402ReplayStore(): void;
 /**
- * Thread-safe (async-safe) nonce manager with local tracking and chain
- * re-sync on error.
+ * Resolve the replay guard required by MPP `b402/charge`.
  *
- * Usage:
- * ```ts
- * const nonceMgr = NonceManager.forAccount(client, accountAddress);
- * const nonce = await nonceMgr.getNonce(); // auto-seeds, then increments locally
- * // ... send tx with nonce ...
- * // on nonce error:
- * if (await nonceMgr.handleError(error, nonce)) {
- *   // retry with a new nonce from getNonce()
- * }
- * ```
+ * Memory is safe for local development and tests. Production callers must
+ * inject a durable atomic store shared by every instance. Managed trial
+ * sandboxes may explicitly opt into their single-process memory boundary.
  */
-declare class NonceManager {
-    private static instances;
-    private readonly client;
-    private readonly account;
-    private readonly mutex;
-    private nonce;
+declare function resolveB402ReplayStore(options?: {
+    readonly env?: NodeJS.ProcessEnv;
+    readonly replayStore?: B402ReplayStore;
+    readonly requireDurableInProduction?: boolean;
+}): B402ReplayStore;
+
+interface B402SellerCreateOptions {
+    readonly cfg?: TomlTable;
+    readonly networkName?: string;
+    readonly walletAddress: `0x${string}`;
+    readonly resourceUrl: string;
+    readonly runWork: X402RunWork;
+    readonly env?: NodeJS.ProcessEnv;
+    readonly replayStore?: B402ReplayStore;
+}
+/** Selects exactly one public protocol adapter over the common B402 seller. */
+declare class B402Seller {
+    #private;
+    readonly protocol: B402PaymentProtocol;
+    readonly path: string;
     private constructor();
-    /**
-     * Get or create a NonceManager singleton for this account + RPC endpoint.
-     *
-     * Two client instances sharing the same wallet and RPC will automatically
-     * share the same NonceManager.
-     */
-    static forAccount(client: NonceManagerClient, account: `0x${string}`): NonceManager;
-    /** Clear all singleton instances. For testing only. */
-    static _clearAll(): void;
-    /**
-     * Get the next nonce to use.
-     *
-     * The first call seeds from chain ("pending"). Subsequent calls increment
-     * locally without RPC. Safe under concurrency — concurrent callers each
-     * get a unique nonce.
-     */
-    getNonce(): Promise<number>;
-    /**
-     * Re-sync after a nonce-too-low rejection. Already-known and underpriced
-     * responses must instead be reconciled using the original transaction hash.
-     *
-     * @param error - The error raised by broadcasting the transaction.
-     * @param usedNonce - The nonce that was used in the failed transaction
-     * (kept for logging/debugging parity with the Python implementation).
-     * @returns True for a nonce-too-low rejection that allows a retry.
-     */
-    handleError(error: unknown, usedNonce: number): Promise<boolean>;
-    /**
-     * Force re-sync from chain on the next `getNonce()` call.
-     *
-     * Useful after submitting transactions outside this manager.
-     *
-     * The null-write is enqueued on the same mutex as `getNonce()` /
-     * `handleError()` (fire-and-forget — this method stays synchronous) so it
-     * is FIFO-ordered: if a seed or resync is already in flight, the reset is
-     * applied only after that operation completes, and any `getNonce()` call
-     * made after `reset()` returns is queued behind the reset and is
-     * guaranteed to observe the cleared cache. This prevents an in-flight
-     * seed from clobbering a reset that raced ahead of it.
-     */
-    reset(): void;
+    /** Always reflects the selected adapter's current state. */
+    get state(): X402SellerState;
+    capabilitySnapshot(): SellerCapabilitySnapshot | null;
+    capabilityStatus(): X402SellerState;
+    refreshCapabilities(): Promise<SellerCapabilitySnapshot | null>;
+    stop(): void;
+    static create(options: B402SellerCreateOptions): Promise<B402Seller>;
+    handle(request: X402HttpRequest): Promise<X402HttpResponse>;
 }
 
-/**
- * Shared, network-independent constants.
- *
- * Port of `python/bnbagent/constants.py`.
- */
-/** Base URL of the 8004scan indexer REST API. */
-declare const SCAN_API_URL = "https://www.8004scan.io/api/v1";
-
-export { NonceManager, SCAN_API_URL, getDefaultReceiptTimeout, getRelayUnseenTimeout, loadEnv, minGasPriceWei, setDefaultReceiptTimeout, setMinGasPriceWei, setRelayUnseenTimeout };
+export { X402HttpRequest as B402HttpRequest, X402HttpResponse as B402HttpResponse, type B402PaymentProtocol, X402RunWork as B402RunWork, B402Seller, type B402SellerCreateOptions, B402SellerPolicy, X402SellerState as B402SellerState, B402_PAYMENT_PROTOCOLS, B402_SELL_PATHS, MPP_SELL_PATH, MppSeller, type MppSellerCreateOptions, _resetB402ReplayStore, _setB402ReplayStore, b402SellPath, resolveB402PaymentProtocol, resolveB402ReplayStore };
